@@ -1,107 +1,60 @@
 # Multi-User Client-Server Messaging Application
 
-A multi-threaded messaging system in **C++17 for Linux**. Clients connect to a central server over
-TCP, chat in real time, and receive messages that were sent while they were offline. All chat data is
-stored on the server in SQLite.
+![Alt text describing the GIF](docs/banner.gif)
 
-**Highlights:** thread-per-client server · `poll()` event loop · POSIX TCP sockets with fixed-size
-framed packets · mutex-based synchronization · SQLite persistence · graceful `SIGINT`/`SIGTERM` shutdown.
+
+A multi-threaded messaging system in **C++17 for Linux**. Clients chat in real time through a central TCP server; messages sent to offline users are stored in SQLite and delivered at their next login.
 
 ---
 
 ## Features
 
-- Log in with a pre-approved user name (duplicate sessions are rejected)
-- Real-time delivery to online users, automatic queuing for offline users
-- Message history per conversation, with deletion
-- List of users currently online
-- Graceful shutdown of both client and server (the server notifies every client)
+- Login with a pre-approved user name (duplicate sessions rejected)
+- Real-time delivery, with offline queuing
+- Message history and deletion
+- Online user list
+- Graceful shutdown of clients and server
+
 
 ---
 
-## Architecture
 
-```text
-   Client process (Rouchelle)                Server process                       Client process (Tanvi)
- +-------------------------+      +--------------------------------------+      +-------------------------+
- | main thread             |      | main thread: poll()                  |      | main thread             |
- |  poll(stdin, wake pipe) | TCP  |   listen socket -> accept + spawn    | TCP  |  poll(stdin, wake pipe) |
- |  parse cmd -> Packet ---+=====>|   stdin         -> console commands  |<=====+--- parse cmd -> Packet  |
- |                         |      |   signal pipe   -> graceful shutdown |      |                         |
- | receiver thread         |      |                                      |      | receiver thread         |
- |  recv() -> print <------+======+ worker (Rouchelle)   worker (Tanvi)  +======+-> recv() -> print       |
- +-------------------------+      |        |  handle_command()  |        |      +-------------------------+
-                                  |        v                    v        |
-                                  |  SessionManager (online users, mutex)|
-                                  |  UserRegistry   (valid users, r/o)   |
-                                  |  SQLite db      (messages, mutex)    |
-                                  +--------------------------------------+
-```
-
-Clients never talk to each other directly: every message goes through the server, and only the server
-stores data.
-
-**Message flow for `sendmessage Tanvi hi`:** Rouchelle's worker thread checks that Tanvi is a valid
-user, then takes Tanvi's delivery lock. If Tanvi is online it pushes the message to her socket and
-stores it as read; otherwise it stores it as unread for her next login. Finally it replies to Rouchelle.
-
----
-
-## Project structure
-
-```text
-messaging-app/
-├── config/users.txt        Valid users, one per line
-├── include/                Headers
-├── src/
-│   ├── common/             Shared: protocol, sockets/framing, console output
-│   ├── database/           SQLite message store
-│   ├── server/             Accept loop, worker threads, commands, sessions, user registry
-│   └── client/             CLI loop, command parsing, receiver thread
-├── tests/                  Unit tests + 5-client integration test
-├── docs/                   Design document and screenshots
-└── Makefile
-```
+**Design:** thread-per-client server with a `poll()` loop · TCP sockets with fixed-size 1,096-byte packets · mutex-protected sessions and database · `SIGINT`/`SIGTERM` handled via the self-pipe trick. Clients never talk to each other; everything is routed through the server.
 
 ---
 
 ## Getting started
 
-**Requirements:** `g++` with C++17, `make`, SQLite3 development files.
+bash
 
 ```bash
 sudo apt-get install -y build-essential libsqlite3-dev   # Debian/Ubuntu
-make                                                     # builds bin/server, bin/client and the tests
-```
+make                                                     # builds bin/server and bin/client
 
-**Run**
-
-```bash
 ./bin/server [port] [db_path] [users_file]        # defaults: 8080  data/server.db  config/users.txt
-./bin/client [-p port] [<server IP> <user Name>]  # or type "connect <server IP> <user Name>" at the prompt
+./bin/client [-p port] [<server IP> <user Name>]
 ```
 
-Valid users are `Rouchelle`, `Tanvi`, `Jitendra`, `Akshay` and `Prof.` (case-sensitive). Edit
-`config/users.txt` and restart the server to change them. For clients on other machines, use the
-server's IP address and allow the port through the firewall.
+Valid users (case-sensitive) are listed in `config/users.txt`: `Rouchelle`, `Tanvi`, `Jitendra`, `Akshay`, `Prof.`
 
 ---
 
 ## Commands
 
-| Command | What it does |
-| :--- | :--- |
-| `connect <server IP> <user Name>` | Log in. Unknown names and duplicate sessions are rejected and the client exits. Unread messages are shown on success. |
-| `sendmessage <user> <message>` | Deliver live if `<user>` is online, otherwise store for their next login. |
-| `getmessages <user>` | Show the full conversation with `<user>`, oldest first, with timestamps. |
-| `deletemessages <user>` | Delete every message to/from `<user>` on the server. |
-| `getuserlist` | List the users currently online. |
-| `shutdown` | Disconnect and exit (Ctrl+C does the same). |
+|Command|Description|
+|---|---|
+|`connect <server IP> <user Name>`|Log in and show unread messages|
+|`sendmessage <user> <message>`|Send live, or store if the user is offline|
+|`getmessages <user>`|Show the conversation with `<user>`|
+|`deletemessages <user>`|Delete the conversation with `<user>`|
+|`getuserlist`|List online users|
+|`shutdown`|Disconnect and exit|
 
-**Server console:** type `users` to list online users or `shutdown` to stop. Ctrl+C and `SIGTERM`
-also stop it, and clients are notified in every case.
+Server console: `users`, `shutdown`. Ctrl+C also shuts the server down and notifies all clients.
+
 
 ---
+
 
 ## Demo
 
